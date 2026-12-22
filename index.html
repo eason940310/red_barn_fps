@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>紅廠房｜FPS 練習靶場</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#18202a;color:#fff;font-family:system-ui,"Noto Sans TC",sans-serif}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 2px 5px #000}
+  #topbar{position:absolute;top:16px;left:18px;display:flex;gap:18px;font-weight:700;font-size:15px}
+  #crosshair{position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%)}
+  #crosshair:before,#crosshair:after{content:"";position:absolute;background:white;box-shadow:0 0 3px #000}
+  #crosshair:before{width:2px;height:18px;left:8px} #crosshair:after{height:2px;width:18px;top:8px}
+  #hint{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);font-size:13px;color:#eee;text-align:center}
+  #toast{position:absolute;top:23%;left:50%;transform:translateX(-50%);font-size:22px;font-weight:800;color:#ffe08a}
+  .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,calc(100vw - 28px));padding:24px;background:rgba(20,25,30,.96);border:1px solid #77818a;border-radius:14px;box-shadow:0 18px 60px #0009}
+  .panel h1{margin:0 0 8px;font-size:25px}.panel p{color:#cbd2d8;line-height:1.6}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0}
+  label{font-size:14px;color:#e9edf0} select,input{accent-color:#e45a43}
+  select{background:#303943;color:#fff;border:1px solid #69737e;border-radius:7px;padding:8px;min-width:135px}
+  input[type=range]{width:150px}
+  button{border:0;border-radius:8px;background:#c94735;color:#fff;font-weight:800;padding:11px 16px;cursor:pointer}
+  button:hover{background:#e15a43}.secondary{background:#48535e}
+  .actions{display:flex;gap:10px;margin-top:20px}
+  #settings{display:none} #start{display:block}
+  .small{font-size:12px;color:#aeb8c1}
+  #npcBubble{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);padding:9px 14px;background:#17212be8;border:1px solid #b4c1cb;border-radius:10px;display:none;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="hud">
+  <div id="topbar"><span>命中：<b id="hits">0</b></span><span>剩餘標靶：<b id="remaining">8</b></span><span>命中率：<b id="accuracy">0%</b></span></div>
+  <div id="crosshair"></div><div id="toast"></div>
+  <div id="hint">WASD 移動・滑鼠瞄準・左鍵射擊・Shift 加速・靠近 NPC 按 E 交談・ESC 設定</div>
+</div>
+<div id="npcBubble">嗨！歡迎來到農場靶場。試著擊中所有漂浮標靶吧！</div>
+
+<div id="start" class="panel">
+  <h1>紅廠房：FPS 練習靶場</h1>
+  <p>你從紅色廠房開口處出發，管理員站在入口旁；走出廠房後方的空地即可看到排列的漂浮標靶。</p>
+  <p class="small">建議使用桌上型電腦與滑鼠遊玩。首次開始時請允許滑鼠鎖定。</p>
+  <div class="actions"><button id="play">進入靶場</button><button class="secondary" id="openSettings">遊戲設定</button></div>
+</div>
+
+<div id="settings" class="panel">
+  <h1>遊戲設定</h1>
+  <div class="row"><label for="quality">畫質</label><select id="quality"><option value="low">低</option><option value="medium" selected>中</option><option value="high">高</option></select></div>
+  <div class="row"><label for="fps">FPS 上限</label><select id="fps"><option value="30">30 FPS</option><option value="60" selected>60 FPS</option><option value="120">120 FPS</option><option value="0">不限制</option></select></div>
+  <div class="row"><label for="sensitivity">滑鼠靈敏度</label><input id="sensitivity" type="range" min="0.2" max="2.5" step="0.1" value="1"><b id="sensValue">1.0</b></div>
+  <div class="actions"><button id="resume">返回遊戲</button><button class="secondary" id="reset">重設靶場</button></div>
+  <p class="small">按 ESC 可開啟或關閉設定。滑鼠靈敏度會即時套用。</p>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9bc5dc);
+scene.fog = new THREE.Fog(0x9bc5dc, 28, 95);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .1, 180);
+camera.position.set(0,1.7,3.2);
+scene.add(camera); // 修復：加入 scene，綁在 camera 上的武器才會顯示
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xd9efff,0x69513b,2.0));
+const sun = new THREE.DirectionalLight(0xffedcf,2.3);
+sun.position.set(-8,14,7); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+
+const mat=(color,roughness=.85)=>new THREE.MeshStandardMaterial({color,roughness});
+const red=mat(0xa83229), redDark=mat(0x76251f), wood=mat(0x765033), concrete=mat(0x77766d), metal=mat(0x454b50,.55);
+function box(w,h,d,m,x,y,z,cast=true,receive=true){
+ const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=cast;o.receiveShadow=receive;scene.add(o);return o;
+}
+
+// Rural exterior and grassy floor
+box(180,.3,180,mat(0x66834b),0,-.25,-35,false);
+for(let i=0;i<24;i++){
+ const x=(i%6-3)*12-18, z=-25-Math.floor(i/6)*17;
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.22,.32,2.4,6),wood);trunk.position.set(x,1.1,z);scene.add(trunk);
+ const crown=new THREE.Mesh(new THREE.IcosahedronGeometry(1.8,1),mat(i%2?0x477747:0x5b8546));crown.position.set(x,3,z);scene.add(crown);
+}
+
+// Barn shell: open front, red corrugated-style walls
+box(22,.35,18,concrete,0,0,-3);
+box(22,7,.45,red,0,3.5,-12);
+box(.45,7,18,red,-11,3.5,-3);
+box(.45,7,18,red,11,3.5,-3);
+box(22,.35,18,redDark,0,7,-3);
+const roof1=box(11,.25,19,redDark,-5.4,8,-3); roof1.rotation.z=-.22;
+const roof2=box(11,.25,19,redDark,5.4,8,-3); roof2.rotation.z=.22;
+
+// roof beams and wall ribs
+for(let x=-10;x<=10;x+=2){
+ box(.12,6.8,.12,redDark,x,3.5,-11.72,false);
+ box(.12,6.8,.12,redDark,x,3.5,5.72,false);
+}
+for(let z=-10;z<=5;z+=3){box(.12,6.8,.12,redDark,-10.72,3.5,z,false);box(.12,6.8,.12,redDark,10.72,3.5,z,false)}
+
+// back wall windows and workshop details
+for(let x of [-7,7]){
+ box(2.4,1.5,.12,metal,x,4.6,-11.72);
+ box(2.1,1.2,.05,mat(0x9cc8d2,.3),x,4.6,-11.62,false);
+ box(.08,1.5,.08,redDark,x,4.6,-11.5,false);
+}
+for(let x of [-8,-5,5,8]) box(1.2,1.1,1.2,wood,x,.65,-7);
+box(3,.12,1.3,metal,0,1.1,-8);
+for(let x=-9;x<=9;x+=3) box(.08,6,.08,mat(0x292e32),x,3,-3,false);
+
+// Rural props outside
+for(let x of [-17,17]){box(1.2,2.2,1.2,wood,x,1,-8);box(1.5,.2,1.5,mat(0x4b3827),x,2.1,-8)}
+
+// Hanging lamps
+for(let x of [-6,0,6]){
+ const cable=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,2,6),metal);cable.position.set(x,6,-2);scene.add(cable);
+ const lamp=new THREE.Mesh(new THREE.SphereGeometry(.22,12,8),mat(0xffdf9b,.3));lamp.position.set(x,4.9,-2);scene.add(lamp);
+}
+
+// More detailed rural farmyard beyond the open front of the barn
+const fenceMat=mat(0x80603e), hayMat=mat(0xc5a04e), siloMat=mat(0x9a9da0,.65);
+for(let side of [-1,1]){
+  for(let z=8;z<45;z+=4){
+    box(.18,1.25,.18,fenceMat,side*15,.62,z,false);
+    box(.18,1.25,.18,fenceMat,side*22,.62,z,false);
+  }
+  for(let y of [.45,.95]){
+    box(7,.12,.12,fenceMat,side*18.5,y,16,false);
+    box(7,.12,.12,fenceMat,side*18.5,y,28,false);
+  }
+}
+for(let i=0;i<7;i++){
+  const bale=new THREE.Mesh(new THREE.CylinderGeometry(.7,.7,1.25,12),hayMat);
+  bale.rotation.z=Math.PI/2;bale.position.set(i%2?13:-14,.7,10+Math.floor(i/2)*5);
+  bale.castShadow=true;scene.add(bale);
+}
+
+// Grain silo with conical roof
+const silo=new THREE.Mesh(new THREE.CylinderGeometry(2,2,7,20),siloMat);
+silo.position.set(25,3.5,17);silo.castShadow=true;scene.add(silo);
+const siloRoof=new THREE.Mesh(new THREE.ConeGeometry(2.25,1.7,20),redDark);
+siloRoof.position.set(25,7.85,17);scene.add(siloRoof);
+
+// Windmill silhouette
+const millPole=new THREE.Mesh(new THREE.CylinderGeometry(.12,.2,8,8),metal);
+millPole.position.set(-25,4,22);scene.add(millPole);
+const hub=new THREE.Mesh(new THREE.SphereGeometry(.28,12,10),metal);
+hub.position.set(-25,7.8,22);scene.add(hub);
+const blades=new THREE.Group();blades.position.copy(hub.position);scene.add(blades);
+for(let i=0;i<4;i++){
+ const blade=new THREE.Mesh(new THREE.BoxGeometry(.22,3.3,.12),mat(0xd8d4c8));
+ blade.position.y=1.7;blade.rotation.z=i*Math.PI/2;blades.add(blade);
+}
+
+// Crop rows in the field
+for(let row=0;row<8;row++){
+ for(let j=0;j<13;j++){
+  const plant=new THREE.Group();
+  const stem=new THREE.Mesh(new THREE.CylinderGeometry(.035,.05,.65,5),mat(0x4d7135));
+  stem.position.y=.32;plant.add(stem);
+  for(let k=-1;k<=1;k++){
+   const leaf=new THREE.Mesh(new THREE.ConeGeometry(.11,.48,5),mat(0x6f963f));
+   leaf.position.set(k*.12,.45,0);leaf.rotation.z=k*.55;plant.add(leaf);
+  }
+  plant.position.set(-19+j*3,.0,37+row*2.1);scene.add(plant);
+ }
+}
+
+// NPC: friendly farm caretaker, simple stylized figure
+const npc=new THREE.Group();npc.position.set(-5.2,0,4.6);scene.add(npc);
+function npcPart(geo,m,x,y,z){const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=true;npc.add(o);return o}
+npcPart(new THREE.CylinderGeometry(.28,.34,.9,10),mat(0x3d7650),0,1.05,0);
+npcPart(new THREE.SphereGeometry(.29,12,10),mat(0xd9a77e),0,1.72,0);
+npcPart(new THREE.CylinderGeometry(.34,.34,.13,12),mat(0x3c3024),0,2.02,0);
+npcPart(new THREE.CylinderGeometry(.38,.38,.12,12),mat(0x9a4931),0,2.1,0);
+npcPart(new THREE.BoxGeometry(.12,.12,.08),mat(0x252525),-.1,1.75,.25);
+npcPart(new THREE.BoxGeometry(.12,.12,.08),mat(0x252525),.1,1.75,.25);
+npcPart(new THREE.CylinderGeometry(.12,.14,.65,8),mat(0x3d7650),-.42,1.05,0);
+npcPart(new THREE.CylinderGeometry(.12,.14,.65,8),mat(0x3d7650),.42,1.05,0);
+npc.userData.talked=false;
+
+// First-person training blaster model, parented to the camera
+const weapon=new THREE.Group();
+weapon.position.set(.34,-.29,-.62);
+camera.add(weapon);
+const gunBody=new THREE.Mesh(new THREE.BoxGeometry(.22,.19,.62),mat(0x303942,.48));
+gunBody.position.set(0,0,0);weapon.add(gunBody);
+const gunTop=new THREE.Mesh(new THREE.BoxGeometry(.12,.07,.43),mat(0x59636b,.4));
+gunTop.position.set(0,.13,-.03);weapon.add(gunTop);
+const barrel=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,.48,12),metal);
+barrel.rotation.x=Math.PI/2;barrel.position.set(0,.025,-.49);weapon.add(barrel);
+const muzzle=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,.07,12),mat(0x171b20));
+muzzle.rotation.x=Math.PI/2;muzzle.position.set(0,.025,-.74);weapon.add(muzzle);
+const grip=new THREE.Mesh(new THREE.BoxGeometry(.13,.28,.17),mat(0x252a2e));
+grip.position.set(0,-.2,.13);grip.rotation.x=-.18;weapon.add(grip);
+const sight=new THREE.Mesh(new THREE.BoxGeometry(.07,.06,.1),mat(0x161b20));
+sight.position.set(0,.2,-.1);weapon.add(sight);
+const flash=new THREE.PointLight(0xffb34f,0,3);flash.position.set(0,.03,-.82);weapon.add(flash);
+
+// Floating bullseye targets
+const targets=[];
+const targetMat=mat(0xf4eee0,.45), ringMat=mat(0xd44732,.5), centerMat=mat(0xf0b93f,.45);
+function makeTarget(x,y,z){
+ const g=new THREE.Group();g.position.set(x,y,z);
+ const disc=new THREE.Mesh(new THREE.CylinderGeometry(.62,.62,.12,32),targetMat);disc.rotation.x=-Math.PI/2;disc.castShadow=true;g.add(disc);
+ for(const r of [.43,.25]){
+  const tor=new THREE.Mesh(new THREE.TorusGeometry(r,.055,8,32),ringMat);tor.position.z=-.075;g.add(tor);
+ }
+ const center=new THREE.Mesh(new THREE.CircleGeometry(.13,24),centerMat);center.position.z=-.09;g.add(center);
+ const stem=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,.8,8),metal);stem.position.y=.72;g.add(stem);
+ scene.add(g);g.userData.baseY=y;g.userData.phase=Math.random()*6;targets.push(g);
+}
+[[-8,3.1,15],[-5,4.2,19],[0,3.2,16],[5,4.5,21],[8,3.1,15],[-3,5,24],[3,5.1,26],[0,4.1,29]].forEach(p=>makeTarget(...p));
+
+const keys={};let yaw=Math.PI,pitch=0,locked=false,sensitivity=1,shots=0,hits=0,lastShot=0,toastTimer=0;
+camera.rotation.set(pitch,yaw,0,'YXZ');
+
+const raycaster=new THREE.Raycaster();
+const start=document.querySelector('#start'),settings=document.querySelector('#settings');
+const hitEl=document.querySelector('#hits'),remainingEl=document.querySelector('#remaining'),accuracyEl=document.querySelector('#accuracy');
+const toast=document.querySelector('#toast'),bubble=document.querySelector('#npcBubble');
+
+let audioCtx=null;
+function playShotSound(){
+ try{
+  audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==='suspended')audioCtx.resume();
+  const t=audioCtx.currentTime;
+  const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+  const filter=audioCtx.createBiquadFilter();
+  osc.type='sawtooth';osc.frequency.setValueAtTime(125,t);
+  osc.frequency.exponentialRampToValueAtTime(42,t+.12);
+  filter.type='lowpass';filter.frequency.setValueAtTime(900,t);
+  gain.gain.setValueAtTime(.22,t);gain.gain.exponentialRampToValueAtTime(.001,t+.16);
+  osc.connect(filter);filter.connect(gain);gain.connect(audioCtx.destination);
+  osc.start(t);osc.stop(t+.17);
+  const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*.08,audioCtx.sampleRate);
+  const data=buffer.getChannelData(0);
+  for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*(1-i/data.length);
+  const noise=audioCtx.createBufferSource(), ng=audioCtx.createGain();
+  noise.buffer=buffer;ng.gain.setValueAtTime(.12,t);ng.gain.exponentialRampToValueAtTime(.001,t+.08);
+  noise.connect(ng);ng.connect(audioCtx.destination);noise.start(t);
+ }catch(e){}
+}
+
+function updateHud(){
+  hitEl.textContent=hits;
+  remainingEl.textContent=targets.filter(t=>t.visible).length; // 修復：正確顯示剩餘標靶數
+  accuracyEl.textContent=shots?Math.round(hits/shots*100)+'%':'0%';
+}
+function say(t){toast.textContent=t;toastTimer=1.4}
+function showSettings(){settings.style.display='block';start.style.display='none';if(document.pointerLockElement)document.exitPointerLock()}
+function hidePanels(){settings.style.display='none';start.style.display='none'}
+document.querySelector('#play').onclick=()=>{hidePanels();renderer.domElement.requestPointerLock()};
+document.querySelector('#openSettings').onclick=showSettings;
+document.querySelector('#resume').onclick=()=>{settings.style.display='none';renderer.domElement.requestPointerLock()};
+document.querySelector('#reset').onclick=()=>{hits=0;shots=0;for(const t of targets)t.visible=true;updateHud();say('靶場已重設')};
+document.querySelector('#sensitivity').oninput=e=>{sensitivity=+e.target.value;document.querySelector('#sensValue').textContent=sensitivity.toFixed(1)};
+document.querySelector('#quality').onchange=e=>{const q=e.target.value;renderer.setPixelRatio(Math.min(devicePixelRatio,q==='high'?2:q==='medium'?1.5:1));renderer.shadowMap.enabled=q!=='low';sun.shadow.mapSize.setScalar(q==='high'?2048:q==='medium'?1024:512);sun.shadow.map?.dispose();sun.shadow.map=null};
+document.addEventListener('pointerlockchange',()=>{locked=document.pointerLockElement===renderer.domElement;if(locked){hidePanels()}else if(start.style.display==='none'&&settings.style.display==='none'){settings.style.display='block'}});
+document.addEventListener('mousemove',e=>{if(!locked)return;yaw-=e.movementX*.002*sensitivity;pitch-=e.movementY*.002*sensitivity;pitch=Math.max(-1.35,Math.min(1.35,pitch));camera.rotation.set(pitch,yaw,0,'YXZ')});
+document.addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Escape'&&locked){showSettings()}if(e.code==='KeyE'&&camera.position.distanceTo(npc.position)<3.8){bubble.style.display='block';npc.userData.talked=true;setTimeout(()=>bubble.style.display='none',3500)}});
+document.addEventListener('keyup',e=>keys[e.code]=false);
+document.addEventListener('mousedown',e=>{
+ if(e.button!==0||!locked)return;playShotSound();weapon.position.z=-.53;flash.intensity=2.2;const now=performance.now();if(now-lastShot<140)return;lastShot=now;shots++;
+ raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
+ const live=targets.filter(t=>t.visible);const hitsList=raycaster.intersectObjects(live,true);
+ if(hitsList.length){let obj=hitsList[0].object;while(obj.parent&&!targets.includes(obj))obj=obj.parent;if(targets.includes(obj)){obj.visible=false;hits++;say('命中！ +1');}}
+ else say('未命中');updateHud();
+});
+
+let prev=performance.now(),accum=0;
+function animate(now){
+ requestAnimationFrame(animate);
+ const fps=+document.querySelector('#fps').value,dt=Math.min((now-prev)/1000,.05);prev=now;
+ if(fps&&now-accum<1000/fps)return;accum=now;
+ if(locked){
+  const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
+  const right=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
+  const speed=(keys.ShiftLeft?8:4.5)*dt;
+  if(keys.KeyW)camera.position.addScaledVector(forward,speed);
+  if(keys.KeyS)camera.position.addScaledVector(forward,-speed);
+  if(keys.KeyA)camera.position.addScaledVector(right,-speed);
+  if(keys.KeyD)camera.position.addScaledVector(right,speed);
+  camera.position.x=THREE.MathUtils.clamp(camera.position.x,-10,10);
+  camera.position.z=THREE.MathUtils.clamp(camera.position.z,-11,38);
+  camera.position.y=1.7;
+ }
+ for(const t of targets)if(t.visible)t.position.y=t.userData.baseY+Math.sin(now*.0015+t.userData.phase)*.22;
+ npc.rotation.y=Math.sin(now*.0007)*.15;
+ weapon.position.z=THREE.MathUtils.lerp(weapon.position.z,-.62,.18);
+ flash.intensity=THREE.MathUtils.lerp(flash.intensity,0,.22);
+ npc.children[5].rotation.z=Math.sin(now*.003)*.35;
+ npc.children[6].rotation.z=-Math.sin(now*.003)*.35;
+ blades.rotation.z=now*.00045;
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)toast.textContent=''}
+ renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+updateHud();
+</script>
+</body>
+</html>
+
+
